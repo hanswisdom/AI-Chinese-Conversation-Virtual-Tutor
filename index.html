@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#3b82f6">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1277,6 +1277,28 @@
       .controls-panel { padding: 10px 12px 12px; gap: 8px; }
       .teacher-picker-grid { flex-direction: column; }
     }
+    /* ---- Small-screen layout safety: the bottom control panel (Done / Send) must never be pushed off-screen ---- */
+    .app-header, .teacher-stage, .scenario-nav-wrapper, .scenario-desc-bar,
+    .starter-chips-container, .live-transcript-box, .controls-panel { flex-shrink: 0; }
+    .chat-box { flex: 1 1 0; min-height: 0; }
+    .teacher-live-quote { max-height: 22dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+    .app-container.is-recording .starter-chips-container,
+    .app-container.is-recording .scenario-desc-bar { display: none; }
+    html.is-ios .controls-panel { padding-bottom: calc(max(14px, env(safe-area-inset-bottom, 0px)) + 18px); }
+    @media (max-width: 540px), (max-height: 780px) {
+      .scenario-desc-bar { display: none; }
+      .teacher-stage { padding: 6px 12px; gap: 8px; }
+      .avatar-box { width: 64px; height: 64px; border-radius: 12px; }
+      .teacher-live-quote { max-height: 16dvh; }
+      .starter-chips-container { max-height: 64px; overflow-y: auto; }
+      .live-transcript-box { padding: 6px 12px; gap: 2px; }
+      .live-transcript-hint { display: none; }
+      .live-transcript-text { max-height: 3.2em; overflow-y: auto; }
+      .chat-box { padding: 10px 12px; }
+      .teacher-live-quote { max-height: 13dvh; }
+      .app-container.is-recording .teacher-stage,
+      .app-container.is-recording .scenario-nav-wrapper { display: none; }
+    }
   </style>
 </head>
 <body>
@@ -2217,6 +2239,7 @@ Teacher: {
             try {
               const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
               stream.getTracks().forEach(track => track.stop());
+              state.micPermissionChecked = true;
             } catch (err) {
               console.warn('Initial microphone check:', err);
               if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
@@ -2585,6 +2608,10 @@ Teacher: {
     /* ==========================================================================
        D. Beginner-Friendly Mandarin Speech Recognition (STT: zh-TW / zh-CN)
        ========================================================================== */
+    if (/iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) {
+      document.documentElement.classList.add('is-ios');
+    }
+
     function initSpeechRecognition() {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) {
@@ -2593,17 +2620,25 @@ Teacher: {
         return;
       }
 
-      state.recognition = new SpeechRecognition();
-      state.recognition.lang = state.scriptMode === 'simplified' ? 'zh-CN' : 'zh-TW';
+      // Drop the previous instance completely (iOS Safari often returns no results when an old instance is reused after TTS)
+      if (state.recognition) {
+        const old = state.recognition;
+        old.onstart = old.onresult = old.onerror = old.onend = null;
+        try { old.abort(); } catch (e) {}
+      }
+      const rec = new SpeechRecognition();
+      state.recognition = rec;
+      rec.lang = state.scriptMode === 'simplified' ? 'zh-CN' : 'zh-TW';
       const isAndroid = /Android/i.test(navigator.userAgent);
-      state.recognition.continuous = !isAndroid;
-      state.recognition.interimResults = true;
-      state.recognition.maxAlternatives = 1;
+      rec.continuous = !isAndroid;
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
       state.committedTranscript = '';
       state.sessionTranscript = '';
       state.isRestarting = false;
 
-      state.recognition.onstart = () => {
+      rec.onstart = () => {
+        if (rec !== state.recognition) return;
         state.isRecording = true;
         if (state.isRestarting) {
           state.isRestarting = false;
@@ -2613,6 +2648,7 @@ Teacher: {
         state.committedTranscript = '';
         state.sessionTranscript = '';
 
+        appContainer.classList.add('is-recording');
         btnMicMain.classList.add('recording');
         micIcon.textContent = '✅';
         micLabel.textContent = 'Done, Send Reply!';
@@ -2625,7 +2661,8 @@ Teacher: {
         teacherStatusBadge.className = 'status-pill listening';
       };
 
-      state.recognition.onresult = (event) => {
+      rec.onresult = (event) => {
+        if (rec !== state.recognition) return;
         let sessionText = '';
         for (let i = 0; i < event.results.length; i++) {
           sessionText += event.results[i][0].transcript;
@@ -2638,7 +2675,8 @@ Teacher: {
         }
       };
 
-      state.recognition.onerror = (event) => {
+      rec.onerror = (event) => {
+        if (rec !== state.recognition) return;
         console.warn('Speech recognition status:', event.error);
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
           showMicTroubleshootModal(event.error);
@@ -2652,7 +2690,8 @@ Teacher: {
         }
       };
 
-      state.recognition.onend = () => {
+      rec.onend = () => {
+        if (rec !== state.recognition) return;
         if (state.sessionTranscript) {
           state.committedTranscript = (state.committedTranscript + ' ' + state.sessionTranscript).trim();
           state.sessionTranscript = '';
@@ -2662,7 +2701,7 @@ Teacher: {
           setTimeout(() => {
             if (!state.isRecording) return;
             try {
-              state.recognition.start();
+              rec.start();
             } catch (e) {
               state.isRestarting = false;
             }
@@ -2679,21 +2718,25 @@ Teacher: {
 
       if (!state.isRecording) {
         if (state.busy) return;
-        if (state.recognition) {
-          state.recognition.lang = state.scriptMode === 'simplified' ? 'zh-CN' : 'zh-TW';
-        }
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        // Ask for mic permission only once per page load; repeated getUserMedia calls disturb the iOS audio session
+        if (!state.micPermissionChecked && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
           try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
             stream.getTracks().forEach(track => track.stop());
+            state.micPermissionChecked = true;
             await new Promise(r => setTimeout(r, 300));
           } catch (err) {
             console.error('Microphone access failed:', err);
             showMicTroubleshootModal(err);
             return;
           }
+        } else {
+          // Give the audio session a moment to switch from speaker playback back to recording
+          await new Promise(r => setTimeout(r, 350));
         }
 
+        initSpeechRecognition();
+        if (!state.recognition) return;
         try {
           state.recognition.start();
         } catch (err) {
@@ -2732,6 +2775,7 @@ Teacher: {
 
     function resetMicUI() {
       state.isRecording = false;
+      appContainer.classList.remove('is-recording');
       btnMicMain.classList.remove('recording');
       micIcon.textContent = '🎤';
       micLabel.textContent = 'Tap to Speak (Chinese)';
