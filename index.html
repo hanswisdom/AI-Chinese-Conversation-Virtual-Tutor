@@ -2660,6 +2660,26 @@ Teacher: {
       }
     }
 
+    /** iPhone: a throwaway recognizer is started and aborted first. Logs showed that on iOS the first recognizer opened after
+        TTS playback receives audio but never hears any sound; a short start/abort cycle clears that state. */
+    async function warmUpRecognizer() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return;
+      try {
+        const wu = new SR();
+        wu.lang = state.scriptMode === 'simplified' ? 'zh-CN' : 'zh-TW';
+        wu.onerror = () => {};
+        wu.start();
+        dbg('warm-up start');
+        await new Promise(r => setTimeout(r, 700));
+        try { wu.abort(); } catch (e) {}
+        await new Promise(r => setTimeout(r, 450));
+        dbg('warm-up done');
+      } catch (e) {
+        dbg('warm-up error: ' + (e && e.message));
+      }
+    }
+
     function armAudioWatchdog() {
       clearTimeout(state.audioWatchdog);
       const rec = state.recognition;
@@ -2668,6 +2688,13 @@ Teacher: {
           recoverRecognition('no audio capture within 3.5s');
         }
       }, 3500);
+      // Audio was captured but nothing was ever recognised (iPhone): rebuild the recognizer once more
+      clearTimeout(state.silentWatchdog);
+      state.silentWatchdog = setTimeout(() => {
+        if (state.isRecording && rec === state.recognition && !state.gotResult) {
+          recoverRecognition('no recognition result within 7s');
+        }
+      }, 7000);
     }
 
     function initSpeechRecognition() {
@@ -2695,6 +2722,7 @@ Teacher: {
       state.sessionTranscript = '';
       state.isRestarting = false;
       state.audioStarted = false;
+      state.gotResult = false;
 
       rec.onaudiostart = () => { if (rec !== state.recognition) return; state.audioStarted = true; dbg('audiostart'); };
       rec.onsoundstart = () => { if (rec === state.recognition) dbg('soundstart'); };
@@ -2729,6 +2757,7 @@ Teacher: {
       rec.onresult = (event) => {
         if (rec !== state.recognition) return;
         state.audioStarted = true;
+        state.gotResult = true;
         dbg('result x' + event.results.length);
         let sessionText = '';
         for (let i = 0; i < event.results.length; i++) {
@@ -2781,46 +2810,63 @@ Teacher: {
 
     async function handleMicButtonClick() {
       state.userActed = true;
-      if (window.speechSynthesis && window.speechSynthesis.speaking) {
+      if (window.speechSynthesis && (IS_IOS || window.speechSynthesis.speaking)) {
         window.speechSynthesis.cancel();
       }
 
-      if (!state.isRecording) {
-        if (state.busy) return;
-        // iOS: re-open the microphone before every recording so the audio session leaves "playback" mode after TTS.
-        // Other browsers only need the permission check once.
-        if (IS_IOS || !state.micPermissionChecked) {
-          try {
-            dbg('priming mic');
-            await primeMicrophone();
-          } catch (err) {
-            console.error('Microphone access failed:', err);
-            dbg('prime failed: ' + (err && err.name));
-            showMicTroubleshootModal(err);
-            return;
-          }
-        } else {
-          await new Promise(r => setTimeout(r, 350));
-        }
-        state.autoRecoverCount = 0;
+      if (state.isRecording) {
+        finishAndSubmitSpeech();
+        return;
+      }
+      if (state.busy || state.micStarting) return;
+      state.micStarting = true;
+      try {
+        await startRecordingSession();
+      } finally {
+        state.micStarting = false;
+      }
+    }
 
-        initSpeechRecognition();
-        if (!state.recognition) return;
+    async function startRecordingSession() {
+      // iOS: re-open the microphone before every recording so the audio session leaves "playback" mode after TTS.
+      // Other browsers only need the permission check once.
+      if (IS_IOS || !state.micPermissionChecked) {
         try {
-          dbg('calling start()');
-          state.recognition.start();
-          armAudioWatchdog();
+          dbg('priming mic');
+          await primeMicrophone();
         } catch (err) {
-          console.warn('Recognition start error:', err);
+          console.error('Microphone access failed:', err);
+          dbg('prime failed: ' + (err && err.name));
+          micLabel.textContent = 'Tap to Speak (Chinese)';
           showMicTroubleshootModal(err);
+          return;
         }
       } else {
-        finishAndSubmitSpeech();
+        await new Promise(r => setTimeout(r, 350));
+      }
+      state.autoRecoverCount = 0;
+
+      if (IS_IOS) {
+        micLabel.textContent = 'Getting mic ready…';
+        await warmUpRecognizer();
+        micLabel.textContent = 'Tap to Speak (Chinese)';
+      }
+
+      initSpeechRecognition();
+      if (!state.recognition) return;
+      try {
+        dbg('calling start()');
+        state.recognition.start();
+        armAudioWatchdog();
+      } catch (err) {
+        console.warn('Recognition start error:', err);
+        showMicTroubleshootModal(err);
       }
     }
 
     async function finishAndSubmitSpeech() {
       clearTimeout(state.audioWatchdog);
+      clearTimeout(state.silentWatchdog);
       state.isRecording = false;
       try {
         state.recognition.stop();
@@ -2848,6 +2894,7 @@ Teacher: {
 
     function cancelRecording() {
       clearTimeout(state.audioWatchdog);
+      clearTimeout(state.silentWatchdog);
       state.isRecording = false;
       try {
         state.recognition.stop();
