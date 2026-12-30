@@ -166,6 +166,9 @@ A: Confirm that `吉妮(Jeny)老師.png` and `瀚思(Han's)老師.png` are in th
 **Q: Can I practice if I can't type Chinese characters yet?**  
 A: Yes! Type Hanyu Pinyin directly into the bottom text box (e.g., `Ni hao, wo xiang he kafei` or `wo3 yao4 yi1 bei1 cha2`). Both the AI prompt and the offline simulator understand Pinyin and help convert it into proper Chinese characters.
 
+**Q: On my iPhone, the microphone button sometimes stops picking up my voice for a few minutes. What can I do?**  
+A: Safari on iPhone occasionally gets its audio system stuck right after the tutor finishes speaking. The app retries automatically, but if it keeps failing, tap the text box and use the 🎤 key on the iPhone keyboard to dictate Chinese (make sure **Settings → General → Keyboard → Enable Dictation** is on), then tap **Send**. Voice input usually recovers after a few minutes. Adding `?debug=1` to the page address shows a small diagnostic log at the top of the screen.
+
 **Q: Does voice input work on iOS Safari or Firefox?**  
 A: iOS Safari requires `https://` (GitHub Pages) and microphone permission enabled in iOS Settings → Safari. Browsers without Web Speech Recognition support (such as Firefox) can still use all features by typing Chinese characters or Pinyin.
 

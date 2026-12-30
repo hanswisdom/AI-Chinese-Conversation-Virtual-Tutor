@@ -2576,6 +2576,7 @@ Teacher: {
         if (finished) return;
         finished = true;
         state.isSpeaking = false;
+        state.lastTTSEnd = Date.now();
         avatarBox.classList.remove('speaking');
         teacherStatusBadge.textContent = '💬 Ready to Listen';
         teacherStatusBadge.className = 'status-pill';
@@ -2630,6 +2631,8 @@ Teacher: {
     }
 
     const IS_IOS = document.documentElement.classList.contains('is-ios');
+    const BUILD_ID = '2026-12-30-c';
+    dbg('build ' + BUILD_ID + (IS_IOS ? ' (iOS)' : ''));
 
     /** Re-open the microphone briefly so iOS switches its audio session back to "record" after TTS playback */
     async function primeMicrophone() {
@@ -2691,10 +2694,10 @@ Teacher: {
       // Audio was captured but nothing was ever recognised (iPhone): rebuild the recognizer once more
       clearTimeout(state.silentWatchdog);
       state.silentWatchdog = setTimeout(() => {
-        if (state.isRecording && rec === state.recognition && !state.gotResult) {
-          recoverRecognition('no recognition result within 7s');
+        if (state.isRecording && rec === state.recognition && !state.gotResult && !state.soundHeard) {
+          recoverRecognition('audio started but no sound/result within 4.5s');
         }
-      }, 7000);
+      }, 4500);
     }
 
     function initSpeechRecognition() {
@@ -2723,10 +2726,11 @@ Teacher: {
       state.isRestarting = false;
       state.audioStarted = false;
       state.gotResult = false;
+      state.soundHeard = false;
 
       rec.onaudiostart = () => { if (rec !== state.recognition) return; state.audioStarted = true; dbg('audiostart'); };
-      rec.onsoundstart = () => { if (rec === state.recognition) dbg('soundstart'); };
-      rec.onspeechstart = () => { if (rec === state.recognition) dbg('speechstart'); };
+      rec.onsoundstart = () => { if (rec !== state.recognition) return; state.soundHeard = true; dbg('soundstart'); };
+      rec.onspeechstart = () => { if (rec !== state.recognition) return; state.soundHeard = true; dbg('speechstart'); };
       rec.onnomatch = () => { if (rec === state.recognition) dbg('nomatch'); };
 
       rec.onstart = () => {
@@ -2758,6 +2762,8 @@ Teacher: {
         if (rec !== state.recognition) return;
         state.audioStarted = true;
         state.gotResult = true;
+        state.emptyCount = 0;
+        state.soundHeard = true;
         dbg('result x' + event.results.length);
         let sessionText = '';
         for (let i = 0; i < event.results.length; i++) {
@@ -2855,7 +2861,8 @@ Teacher: {
       initSpeechRecognition();
       if (!state.recognition) return;
       try {
-        dbg('calling start()');
+        const ss = window.speechSynthesis;
+        dbg('calling start() synth: speaking=' + (ss && ss.speaking) + ' pending=' + (ss && ss.pending) + ' paused=' + (ss && ss.paused) + ' sinceTTS=' + (state.lastTTSEnd ? Math.round((Date.now() - state.lastTTSEnd) / 1000) + 's' : 'n/a'));
         state.recognition.start();
         armAudioWatchdog();
       } catch (err) {
@@ -2884,8 +2891,10 @@ Teacher: {
 
       if (!textToSend) {
         dbg('finish: empty transcript');
+        state.emptyCount = (state.emptyCount || 0) + 1;
+        if (IS_IOS && state.emptyCount >= 2) showDictationHint();
         initSpeechRecognition();   // fresh recognizer for the next try
-        showToast("I didn't catch your voice. Please tap the microphone and try again.");
+        showToast(IS_IOS && state.emptyCount >= 2 ? 'Voice input is not responding. Try the keyboard 🎤 key in the text box below.' : "I didn't catch your voice. Please tap the microphone and try again.");
         return;
       }
 
@@ -3638,6 +3647,19 @@ Return ONLY valid JSON with no extra text or markdown code fences:
         );
       }
       showToast(`✅ Settings saved! Tutor: ${getTeacherDisplayName(getCurrentTeacher())} | AI: ${aiConfig.provider}`);
+    }
+
+    function showDictationHint() {
+      if (!state.dictationHintShown) {
+        state.dictationHintShown = true;
+        const note = document.createElement('div');
+        note.style.cssText = 'margin:8px auto;padding:8px 12px;max-width:92%;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;color:#92400e;font-size:0.8rem;text-align:center;';
+        note.textContent = '📱 iPhone tip: if the microphone button stops responding, tap the text box below and use the 🎤 key on the iPhone keyboard to dictate Chinese, then tap Send. Voice input usually recovers after a few minutes.';
+        chatBox.appendChild(note);
+        scrollToBottom();
+      }
+      const input = document.getElementById('keyboardInput');
+      if (input) input.placeholder = 'Tap here, then tap the 🎤 key on the iPhone keyboard to dictate Chinese…';
     }
 
     function showToast(msg) {
